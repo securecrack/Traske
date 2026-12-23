@@ -1,0 +1,83 @@
+
+name: RX100 V2.1 APK Builder
+
+on:
+  push:
+    paths:
+      - "RX100-V2-AUTO-EXTRACT.zip"
+      - ".github/workflows/build-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract RX100 ZIP
+        run: |
+          set -e
+          ZIP="RX100-V2-AUTO-EXTRACT.zip"
+
+          if [ ! -f "$ZIP" ]; then
+            echo "ERROR: ZIP not found in repository root"
+            exit 1
+          fi
+
+          mkdir extracted
+          unzip -oq "$ZIP" -d extracted
+
+          echo "Extracted project files:"
+          find extracted -maxdepth 4 -type f | head -100
+
+          PROJECT=$(find extracted -name settings.gradle.kts \
+            -o -name settings.gradle | head -1)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: Android Gradle project not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Found project: $PROJECT_DIR"
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug assembleRelease
+
+      - name: Upload APK files
+        uses: actions/upload-artifact@v4
+        with:
+          name: RX100-V2.1-APKs
+          path: |
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Publish Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk" RX100-V2.1.apk
+
+          TAG="v2.1.${GITHUB_RUN_NUMBER}"
+
+          gh release create "$TAG" RX100-V2.1.apk \
+            --title "RX100 V2.1" \
+            --notes "Automated RX100 V2.1 Android APK build."
